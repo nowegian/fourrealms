@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a0814">
+<title>Four Realms Slots</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #0a0814; color: #f3ead8;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  /* The lobby fits one screen: header at natural size, the four cards share what's left (#list rows 1fr).
+     Only on very short screens (rows would drop under 96px) does the page scroll. Cards under ~165px tall
+     (most phones) drop the tagline and centre the logo. The whole card is the button. */
+  body { padding: max(12px, env(safe-area-inset-top)) 14px max(8px, env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; height: auto; }
+  body > * { flex-shrink: 0; }
+  h1 { margin: 6px 0 14px; text-align: center; font-size: 22px; letter-spacing: .18em; text-transform: uppercase;
+    color: #ffd98a; text-shadow: 0 2px 12px rgba(255, 180, 60, .35); }
+  #list { display: grid; gap: 10px; grid-template-columns: 1fr; grid-auto-rows: minmax(96px, 1fr); flex: 1 0 auto;
+    max-width: 560px; width: 100%; margin: 0 auto; }
+  @media (min-width: 620px) { #list { grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(178px, 1fr); max-width: 900px; } }
+  a.card { position: relative; display: block; min-height: 0; border-radius: 18px; overflow: hidden; container-type: size;
+    text-decoration: none; color: inherit; border: 2px solid var(--a); background: #1a1426 center / cover no-repeat;
+    box-shadow: 0 6px 22px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(255, 255, 255, .08); transition: transform .12s; }
+  a.card:active { transform: scale(.97); }
+  a.card::after { content: ""; position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(0,0,0,.05) 30%, rgba(0,0,0,.8) 100%); }
+  .logo { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); max-width: 82%;
+    max-height: min(104px, calc(100% - 64px));
+    z-index: 1; filter: drop-shadow(0 4px 8px rgba(0,0,0,.6)); }
+  .name { display: none; position: absolute; top: 34px; left: 0; right: 0; text-align: center; font-size: 26px;
+    font-weight: 800; z-index: 1; color: var(--a); }
+  .tag { position: absolute; left: 12px; right: 12px; text-align: center; bottom: 11px; z-index: 1; font-size: 13px; line-height: 1.25;
+    color: #e9e0cf; text-shadow: 0 1px 3px #000; }
+  h1 { margin: 0 0 6px; }
+  h1 #logo { display: block; width: auto; height: auto; max-width: min(92vw, 460px); max-height: 15vh; margin: 0 auto;
+    filter: drop-shadow(0 4px 14px rgba(0, 0, 0, .6)); }
+  #wallet { margin: -4px auto 14px; padding: 6px 18px; border-radius: 999px; border: 1px solid #ffd98a66;
+    background: #1a1426; display: flex; gap: 10px; align-items: baseline; }
+  #wallet b { font-size: 11px; letter-spacing: .14em; color: #c9b98f; }
+  #wallet span { font-size: 20px; font-weight: 800; color: #ffe7a8; font-variant-numeric: tabular-nums; }
+  #foot { margin-top: 8px; text-align: center; font-size: 11px; line-height: 1.4; color: #a89cb8; }
+
+  /* ---- art skin: each rule applies only when its image exists (skin() below sets body.a-<name>) ---- */
+  body.a-lobby_bg { background: #0a0814 var(--lobby_bg) center top / cover no-repeat fixed; }
+  body.a-lobby_bg #foot { color: #d6cbe4; text-shadow: 0 1px 3px #000; }
+  /* frame drawn on top of the card (the card itself keeps its rounded clip for the game picture) */
+  /* card_frame.webp is 1000x421: rim on the outer edge, corner ornaments within 92px, edge gems poke 18px above/below
+     the rim. 9-slice at 92px drawn 32px wide keeps the corners and gems at their drawn shape on phone-width cards. */
+  body.a-card_frame a.card { border: 0; border-radius: 22px; box-shadow: 0 8px 22px rgba(0, 0, 0, .6);
+    padding: 7px 3px; background-clip: content-box; }   /* picture stays inside the rim, not behind the gems */
+  body.a-card_frame a.card::after { inset: 7px 3px; border-radius: 18px; }
+  body.a-card_frame a.card::before { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+    border: 32px solid transparent; border-image: var(--card_frame) 92 stretch; }
+  body.a-card_frame .tag { bottom: 27px; left: 36px; right: 36px; }
+  body.a-card_frame .logo { top: 17px; max-height: min(96px, calc(100% - 82px)); }
+  /* short cards: drop the tagline so the game's logo keeps a useful size (the whole card is the button) */
+  @container (max-height: 150px) {
+    .tag { display: none; }
+    .logo { max-height: calc(100% - 30px) !important; max-width: 78%; top: 50% !important; transform: translate(-50%, -50%); }
+  }
+  /* tall cards (tablets): big logo in the middle of the card, larger tagline */
+  @container (min-height: 260px) {
+    .logo { max-height: 42% !important; max-width: 88%; width: 88%; height: auto; object-fit: contain;
+      top: 46% !important; transform: translate(-50%, -50%); }
+    .tag { font-size: 14.5px; }
+  }
+  /* ui_wallet.webp 600x190: dark window ~17%-78% high, gem ornaments ~18% in from each end */
+  body.a-ui_wallet #wallet { width: 230px; height: 73px; padding: 0 0 4px; border: 0; border-radius: 0;
+    background: var(--ui_wallet) center / 100% 100% no-repeat; justify-content: center; align-items: center;
+    gap: 8px; margin: -4px auto 6px; }
+  body.a-ui_wallet #wallet b { font-size: 10px; }
+  body.a-ui_wallet #wallet span { font-size: 20px; line-height: 1; }
+</style>
+</head>
+<body>
+<h1><img id="logo" src="img/logo.webp" alt="Four Realms Slots"
+  onerror="this.parentNode.textContent='Four Realms Slots'"></h1>
+<div id="wallet"><b>BALANCE</b><span id="bal">$100.00</span></div>
+<div id="list"></div>
+<div id="foot">For fun only · play money: nothing to buy, nothing to win.<br><span id="backhint">Use Back to return here.</span></div>
+<script src="games.js"></script>
+<script>
+  // Art skin: use each lobby image only if it's there (the plain drawn look stays otherwise).
+  for (const n of ['lobby_bg', 'card_frame', 'ui_wallet']) {
+    const im = new Image();
+    im.onload = () => { document.documentElement.style.setProperty('--' + n, `url("img/${n}.webp")`); document.body.classList.add('a-' + n); };
+    im.src = `img/${n}.webp`;
+  }
+  // Shared wallet (see src/wallet.js): one balance for all four games.
+  function showBalance() {
+    let c = 10000;
+    try { const w = JSON.parse(localStorage.getItem('fourrealms_wallet')); if (w && isFinite(w.cents)) c = +w.cents; } catch (e) {}
+    document.getElementById('bal').textContent = '$' + (Math.floor(c + 1e-6) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  // In the Android app it's the phone's Back gesture; on the website (nowegian.github.io/fourrealms) the browser's Back.
+  document.getElementById('backhint').textContent = window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()
+    ? "Use your phone's Back gesture to return here." : "Use your browser's Back button to return here.";
+  showBalance();
+  window.addEventListener('pageshow', showBalance);   // coming Back from a game
+  const list = document.getElementById('list');
+  for (const g of window.GAMES) {
+    const a = document.createElement('a');
+    a.className = 'card';
+    a.href = g.slug + '/index.html';
+    a.style.setProperty('--a', g.accent);
+    a.style.backgroundImage = `url("${g.slug}/${g.bg}")`;
+    a.innerHTML = `<img class="logo" src="${g.slug}/img/logo.webp" alt="">` +
+      `<div class="name"></div><div class="tag"></div>`;
+    a.querySelector('.name').textContent = g.title;
+    a.querySelector('.tag').textContent = g.tag;
+    a.querySelector('.logo').alt = g.title;
+    // No logo image: show the name instead.
+    a.querySelector('.logo').onerror = function () { this.remove(); a.querySelector('.name').style.display = 'block'; };
+    list.appendChild(a);
+  }
+</script>
+</body>
+</html>
