@@ -17,6 +17,7 @@ window.ECONOMY_CONFIG = {
   ad: {
     credits: 500,            // "Watch an ad" reward
     perDay: 20,              // rewarded ads (credits + wheel spins together) per calendar day
+    wheelPerDay: 5,          // of those, at most this many for a Lucky Wheel spin
     minGapSec: 30,           // shortest time between two rewarded ads
   },
 
@@ -205,20 +206,24 @@ window.ECONOMY_CONFIG = {
 
   // ---- rewarded ads ----
   function today(t) { var d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+  // left: ads of any kind left today; wheelLeft: of those, ads for a wheel spin (CFG.ad.wheelPerDay)
+  var WHEEL_ADS = CFG.ad.wheelPerDay == null ? Infinity : CFG.ad.wheelPerDay;
+  function adCounts(s, t) { var d = s.ads.day === today(t); return { n: d ? s.ads.count : 0, w: d ? (s.ads.wheel || 0) : 0 }; }
   function adStatus() {
-    var st = load(), t = now(), n = st.ads.day === today(t) ? st.ads.count : 0;
+    var st = load(), t = now(), c = adCounts(st, t);
     var wait = Math.max(0, Math.min(CFG.ad.minGapSec * 1000, (st.ads.last || 0) + CFG.ad.minGapSec * 1000 - t));
-    return { left: Math.max(0, CFG.ad.perDay - n), wait: wait, ok: n < CFG.ad.perDay && wait <= 0 };
+    var left = Math.max(0, CFG.ad.perDay - c.n), wheelLeft = Math.min(left, Math.max(0, WHEEL_ADS - c.w));
+    return { left: left, wheelLeft: wheelLeft, wait: wait, ok: left > 0 && wait <= 0, wheelOk: wheelLeft > 0 && wait <= 0 };
   }
   // called only from the ad SDK's "reward earned" event; sessionId is unique per ad shown, so repeats do nothing
   function rewardAd(sessionId, kind) {
     var spin = kind === 'wheel';
     return apply({ id: 'ad:' + sessionId, type: spin ? 'adspin' : 'ad', cents: spin ? 0 : CFG.ad.credits * CC,
-      check: function (s, t) { var n = s.ads.day === today(t) ? s.ads.count : 0; return n < CFG.ad.perDay; },
+      check: function (s, t) { var c = adCounts(s, t); return c.n < CFG.ad.perDay && (!spin || c.w < WHEEL_ADS); },
       mutate: function (s, t) {
-        if (s.ads.day !== today(t)) { s.ads.day = today(t); s.ads.count = 0; }
+        if (s.ads.day !== today(t)) { s.ads.day = today(t); s.ads.count = 0; s.ads.wheel = 0; }
         s.ads.count++; s.ads.last = t;
-        if (spin) s.wheel.earned++;
+        if (spin) { s.wheel.earned++; s.ads.wheel = (s.ads.wheel || 0) + 1; }
       } });
   }
 
@@ -3003,8 +3008,8 @@ body.a-ui_modal .mhov .in{background:none;box-shadow:none;border:34px solid tran
   function showRewarded(kind, hooks) {
     hooks = hooks || {};
     if (busy) return Promise.resolve({ ok: false, why: 'busy' });
-    var st = Credits.adStatus();
-    if (!st.ok) return Promise.resolve({ ok: false, why: st.left ? 'wait' : 'limit', wait: st.wait });
+    var st = Credits.adStatus(), left = kind === 'wheel' ? st.wheelLeft : st.left;
+    if (!left || st.wait > 0) return Promise.resolve({ ok: false, why: left ? 'wait' : 'limit', wait: st.wait });
     busy = true;
     var session = Date.now().toString(36) + Math.random().toString(36).slice(2, 8), rewarded = false;
     var finish = function (r) { busy = false; return r; };
@@ -3157,6 +3162,41 @@ body.inbonus .econ-plus{display:none}
 .econ-row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
 .econ-row .econ-btn{flex:1 1 140px}
 .econ-lobbybtn{display:block;margin:-2px auto 10px;padding:8px 22px;font-size:13px}
+/* Lucky Wheel in the Four Realms look: the lobby painting behind a dark glass panel, a border running through the four
+   realms' colours (Ember, Frost, Fae, Moon), the Four Realms logo on top */
+.econ-pan.econ-realm{border:3px solid transparent;
+ background:linear-gradient(180deg,#1d0f36b8 0%,#12082ad0 45%,#0e0622ee 80%) padding-box,var(--econ-bgimg,none) center 40%/cover padding-box,linear-gradient(#120826,#120826) padding-box,
+  conic-gradient(from 225deg,#ff7a1a,#ffc24a,#7fdcff,#2f7bff,#4dff8a,#16a34a,#c08cff,#7a3cff,#ff7a1a) border-box;
+ box-shadow:0 0 0 1px #00000088,0 18px 50px #000c,-12px -10px 34px -14px #ff7a1a99,12px -10px 34px -14px #5ab8ff99,-12px 12px 34px -14px #3ddc7a88,12px 12px 34px -14px #a66bff99}
+.econ-realm .econ-logo{display:block;width:min(64%,250px);height:auto;margin:-6px auto -2px;filter:drop-shadow(0 4px 10px #000c)}
+.econ-realm h2{font-size:19px;letter-spacing:.22em;margin:0 0 6px;color:#ffe3a0}
+.econ-realm h2::before,.econ-realm h2::after{content:'';display:inline-block;width:34px;height:2px;margin:0 10px;vertical-align:middle;
+ background:linear-gradient(90deg,transparent,#e9b949)}
+.econ-realm h2::after{background:linear-gradient(90deg,#e9b949,transparent)}
+.econ-wglow{position:absolute;inset:1%;border-radius:50%;box-shadow:0 0 28px 4px #8a4dff77,0 10px 22px #000c;pointer-events:none}
+.econ-rays{position:absolute;inset:-13%;border-radius:50%;overflow:hidden;pointer-events:none;
+ -webkit-mask:radial-gradient(circle,#000 30%,transparent 70%);mask:radial-gradient(circle,#000 30%,transparent 70%)}
+.econ-rays i{position:absolute;inset:0;border-radius:50%;animation:econRot 48s linear infinite;
+ background:repeating-conic-gradient(from 0deg,#ffe2a033 0deg 5deg,transparent 5deg 15deg)}
+.econ-wheelbox.spinning .econ-rays i{animation-duration:6s}
+.econ-gloss{position:absolute;inset:6.25%;border-radius:50%;pointer-events:none;
+ background:radial-gradient(ellipse 70% 50% at 38% 20%,#ffffff3a,#ffffff10 45%,transparent 60%),radial-gradient(circle,transparent 62%,#00000040 100%)}
+.econ-wheelbox.rimart .econ-wheel,.econ-wheelbox.rimart .econ-gloss{inset:var(--econ-face,8%)}
+.econ-rim img{display:none;width:100%;height:100%}.econ-wheelbox.rimart .econ-rim svg{display:none}.econ-wheelbox.rimart .econ-rim img{display:block}
+.econ-ptr svg,.econ-ptr img{display:block;width:100%;height:auto}.econ-ptr img{display:none}
+.econ-ptr.art svg{display:none}.econ-ptr.art img{display:block}
+.econ-ptr.art{width:12.5%;top:-5.5%}
+.econ-wheelbox.rimart{margin-top:14px}
+@media (orientation:landscape) and (max-height:520px){.econ-wheelbox.rimart{margin-top:6px}}
+.econ-realm .econ-hub.art{background:var(--econ-hubimg) center/100% 100% no-repeat;border:0;box-shadow:0 3px 10px #000a;width:23%}
+.econ-hit{opacity:0}.econ-hit.on{animation:econHit .45s ease-in-out 6 alternate}
+@keyframes econHit{from{opacity:0}to{opacity:.5}}
+.econ-bulb{transition:opacity .1s}.econ-wheelbox.spinning .econ-bulb.b1{opacity:.25}
+.econ-wheelbox.spinning .econ-bulb{animation:econBlink .36s steps(1) infinite}.econ-wheelbox.spinning .econ-bulb.b1{animation-delay:.18s}
+@keyframes econBlink{0%{opacity:1}50%{opacity:.25}}
+.econ-realm .econ-hub{background:radial-gradient(circle at 50% 50%,#d9b8ff 0 18%,#7a3cff 34%,#3a137a 46%,transparent 47%),
+  radial-gradient(circle at 35% 30%,#fff1b0,#e9a62a 60%,#8a5300);color:#fff;text-shadow:0 1px 2px #000,0 0 6px #b78cff;font-size:clamp(8px,2.3vw,12px)}
+@media (orientation:landscape) and (max-height:520px){.econ-realm .econ-logo{width:min(20%,130px);margin:-4px auto -2px}.econ-realm h2{font-size:15px;margin-bottom:2px}}
 `;
   var st = doc.createElement('style'); st.textContent = css; doc.head.appendChild(st);
   if (GAME.accent) doc.documentElement.style.setProperty('--econ-acc', GAME.accent);
@@ -3172,6 +3212,8 @@ body.inbonus .econ-plus{display:none}
     var ov = doc.createElement('div'); ov.className = 'econ-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
     ov.innerHTML = '<div class="econ-pan">' + (opts && opts.noX ? '' : '<button class="econ-x" aria-label="Close">×</button>') + html + '</div>';
     doc.body.appendChild(ov);
+    loadSounds(); sfx('panel_open');
+    ov.addEventListener('pointerdown', function (e) { var b = e.target.closest && e.target.closest('.econ-btn,.econ-x'); if (b && !b.disabled) sfx('tap'); });
     open = { el: ov, refresh: opts && opts.refresh, locked: false };
     var x = $('.econ-x', ov); if (x) x.onclick = function () { if (!open.locked) close(); };
     ov.addEventListener('click', function (e) { if (e.target === ov && !open.locked) close(); });
@@ -3197,8 +3239,8 @@ body.inbonus .econ-plus{display:none}
   // kind 'credits' or 'wheel'; btn shows the loading state; then() runs after a reward
   function watchAd(kind, btn, then) {
     if (adBusy) return;
-    var s = Credits.adStatus();
-    if (!s.ok) { toast(s.left ? 'Next ad available in ' + Math.ceil(s.wait / 1000) + ' s.' : 'That\'s all the ads for today. Come back tomorrow!'); return; }
+    var s = Credits.adStatus(), left = kind === 'wheel' ? s.wheelLeft : s.left;
+    if (!left || s.wait > 0) { toast(left ? 'Next ad available in ' + Math.ceil(s.wait / 1000) + ' s.' : kind === 'wheel' && s.left ? 'That\'s all the ad spins for today. Come back tomorrow!' : 'That\'s all the ads for today. Come back tomorrow!'); return; }
     adBusy = true; if (open) open.locked = true;
     var label = btn && btn.innerHTML;
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="econ-spin"></span>Loading ad…'; }
@@ -3209,7 +3251,7 @@ body.inbonus .econ-plus{display:none}
       adBusy = false; if (open) open.locked = false;
       if (btn) { btn.disabled = false; btn.innerHTML = label; }
       if (r.ok) {
-        toast(kind === 'wheel' ? 'You earned a Lucky Wheel spin!' : '+' + fmtCr(CFG.ad.credits * CC) + ' credits!');
+        toast(kind === 'wheel' ? 'You earned a Lucky Wheel spin!' : '+' + fmtCr(CFG.ad.credits * CC) + ' credits!'); sfx('reward');
         syncGame(); refreshBal(); if (then) then();
       } else if (r.why === 'closed') toast('No reward: the ad was closed before the end.');
       else if (r.why === 'limit') toast('That\'s all the ads for today. Come back tomorrow!');
@@ -3239,7 +3281,7 @@ body.inbonus .econ-plus{display:none}
         refreshBal();
       } });
     wirePrivacy(ov);
-    $('.econ-rfb', ov).onclick = function () { if (Credits.claimRefill()) { toast('+' + refillCr + ' free credits!'); syncGame(); open.refresh(); } };
+    $('.econ-rfb', ov).onclick = function () { if (Credits.claimRefill()) { toast('+' + refillCr + ' free credits!'); sfx('reward'); syncGame(); open.refresh(); } };
     var ab = $('.econ-adb', ov); if (ab) ab.onclick = function () { watchAd('credits', ab); };
     $('.econ-wb', ov).onclick = function () { wheel(); };
   }
@@ -3271,7 +3313,7 @@ body.inbonus .econ-plus{display:none}
         }
       } });
     wirePrivacy(ov);
-    $('.econ-rfb', ov).onclick = function () { if (Credits.claimRefill()) { toast('+' + refillCr + ' free credits!'); syncGame(); open.refresh(); } };
+    $('.econ-rfb', ov).onclick = function () { if (Credits.claimRefill()) { toast('+' + refillCr + ' free credits!'); sfx('reward'); syncGame(); open.refresh(); } };
     var ab = $('.econ-adb', ov); if (ab) ab.onclick = function () { watchAd('credits', ab); };
     $('.econ-wb', ov).onclick = function () { wheel(); };
     $('.econ-cl', ov).onclick = close;
@@ -3281,27 +3323,70 @@ body.inbonus .econ-plus{display:none}
   var W = CFG.wheel, SUM = W.weights.reduce(function (a, b) { return a + b; }, 0);
   // around the wheel small and big prizes alternate; each segment's angle = its chance
   var ORDER = [0, 5, 1, 6, 2, 7, 3, 8, 4, 9].filter(function (i) { return i < W.prizes.length; });
-  var COLORS = ['#6a2bd1', '#c2185b', '#1f7a8c', '#d4831a', '#3949ab', '#8e24aa', '#00897b', '#e53935', '#5e35b1', '#f9a825'];
+  // the four realms around the wheel, in turn: Ember Forge, Frostfang Hollow, Fae & Fortune, Moonhorn
+  // [light, deep, rim glow] colours and an emblem (flame, ice crystal, leaf, crescent moon) drawn on the wider segments
+  var REALMS = [
+    { k: 'ember', c: ['#ffb347', '#c2300c', '#ffd27a'], g: 'M0 -10C5 -4 8 1 5 6C3 10-3 10-5 6C-7 2-4-1-1-4C-1 0 1 1 2 0C3-3 1-7 0-10Z' },
+    { k: 'frost', c: ['#9fe9ff', '#1d56b3', '#d8f6ff'], g: 'M0 -11L5 -3L3 9L0 11L-3 9L-5 -3ZM0 -11L0 11M-5 -3L5 -3' },
+    { k: 'fae', c: ['#8dffae', '#0f7a3c', '#d4ffd9'], g: 'M0 10C-8 3-7-6 0-10C7-6 8 3 0 10ZM0 10L0-7M0 2L-4-2M0-2L4-5' },
+    { k: 'moon', c: ['#d1b0ff', '#4a1aa6', '#efe2ff'], g: 'M0.13-10A10 10 0 1 0 9.63 2.68A8 8 0 1 1 0.13-10Z' }
+  ];
+  var SPARKS = ['#ffb347', '#9fe9ff', '#8dffae', '#d1b0ff', '#fff3c4'];
+  // realm of each prize (index into W.prizes): each realm gets about a quarter of the wheel and neighbours never match
+  // (100 Ember; 200, 800, 900 Frost; 300, 400, 1,000 Fae; 500, 600, 700 Moon). Another prize table: realms in turn.
+  var REALM_OF = W.prizes.length === 10 ? [0, 1, 2, 2, 3, 3, 3, 1, 1, 2] : null;
+  var realmAt = function (s, k) { return REALM_OF ? REALM_OF[s.i] : k % REALMS.length; };
   var SEG = (function () {                                   // [{i, a0, a1}] degrees clockwise from the top
     var a = 0; return ORDER.map(function (i) { var s = { i: i, a0: a, a1: a + 360 * W.weights[i] / SUM }; a = s.a1; return s; });
   })();
   function wheelSvg() {
-    var R = 150, out = '<svg viewBox="-160 -160 320 320" aria-hidden="true">';
+    var R = 150, out = '<svg viewBox="-160 -160 320 320" aria-hidden="true"><defs>' +
+      REALMS.map(function (r, k) { return '<radialGradient id="econR' + k + '" cx="0" cy="0" r="150" gradientUnits="userSpaceOnUse">' +
+        '<stop offset=".12" stop-color="' + r.c[1] + '"/><stop offset=".62" stop-color="' + r.c[0] + '"/><stop offset=".9" stop-color="' + r.c[1] + '"/>' +
+        '<stop offset="1" stop-color="#140826"/></radialGradient>'; }).join('') +
+      '<radialGradient id="econHalo"><stop offset=".3" stop-color="#14062a" stop-opacity=".6"/><stop offset="1" stop-color="#14062a" stop-opacity="0"/></radialGradient>' +
+      '<radialGradient id="econShade" cx="0" cy="0" r="150" gradientUnits="userSpaceOnUse"><stop offset=".55" stop-color="#000" stop-opacity="0"/>' +
+      '<stop offset="1" stop-color="#000" stop-opacity=".35"/></radialGradient></defs>';
     var pt = function (deg, r) { var t = (deg - 90) * Math.PI / 180; return (r * Math.cos(t)).toFixed(2) + ' ' + (r * Math.sin(t)).toFixed(2); };
     SEG.forEach(function (s, k) {
-      var big = s.a1 - s.a0 > 180 ? 1 : 0;
-      out += '<path d="M0 0 L' + pt(s.a0, R) + ' A' + R + ' ' + R + ' 0 ' + big + ' 1 ' + pt(s.a1, R) + 'Z" fill="' + COLORS[s.i % COLORS.length] + '" stroke="#ffe7a8" stroke-width="1.4"/>';
+      var big = s.a1 - s.a0 > 180 ? 1 : 0, rk = realmAt(s, k), realm = REALMS[rk];
+      out += '<path d="M0 0 L' + pt(s.a0, R) + ' A' + R + ' ' + R + ' 0 ' + big + ' 1 ' + pt(s.a1, R) + 'Z" fill="url(#econR' + rk + ')" stroke="#f3c96a" stroke-width="1.6"/>';
       var mid = (s.a0 + s.a1) / 2, w = s.a1 - s.a0, fs = w > 20 ? 17 : w > 9 ? 13 : 9;
+      if (w >= 22) {
+        var at = 'rotate(' + mid.toFixed(2) + ') translate(0 -' + (w > 50 ? 80 : 76) + ')';
+        if (ICONS[realm.k]) { var z = w > 50 ? 54 : w > 30 ? 42 : 32;         // painted emblem on a soft dark halo
+          out += '<circle transform="' + at + '" r="' + (z * .52) + '" fill="url(#econHalo)"/>';
+          out += '<image transform="' + at + '" x="' + (-z / 2) + '" y="' + (-z / 2) + '" width="' + z + '" height="' + z + '" href="' + ICONS[realm.k] + '"/>'; }
+        else out += '<path transform="' + at + ' scale(' + (w > 50 ? 1.6 : 1.25) + ')" d="' + realm.g + '" fill="' + realm.c[2] +
+          '" fill-opacity=".92" stroke="#2a0f40" stroke-opacity=".55" stroke-width="1.2" stroke-linejoin="round"/>';
+      }
       out += '<text transform="rotate(' + mid.toFixed(2) + ') translate(0 -' + (R - 12) + ') rotate(-90)" text-anchor="end" dominant-baseline="central" ' +
         'font-family="system-ui,sans-serif" font-weight="900" font-size="' + fs + '" fill="#fff" stroke="#0007" stroke-width="2.5" paint-order="stroke">' +
         W.prizes[s.i].toLocaleString('en-US') + '</text>';
     });
-    return out + '</svg>';
+    SEG.forEach(function (s, k) {
+      out += '<path class="econ-hit" data-k="' + k + '" d="M0 0 L' + pt(s.a0, R) + ' A' + R + ' ' + R + ' 0 ' + (s.a1 - s.a0 > 180 ? 1 : 0) + ' 1 ' + pt(s.a1, R) + 'Z" fill="#fff"/>';
+    });
+    return out + '<circle r="' + R + '" fill="url(#econShade)" pointer-events="none"/></svg>';
   }
-  var RIM = '<svg viewBox="-160 -160 320 320" aria-hidden="true"><circle r="152" fill="none" stroke="#e9b949" stroke-width="9"/>' +
-    '<circle r="157" fill="none" stroke="#6b3a00" stroke-width="2"/>' +
-    Array.from({ length: 24 }, function (_, k) { var t = k * 15 * Math.PI / 180; return '<circle cx="' + (152 * Math.sin(t)).toFixed(1) + '" cy="' + (-152 * Math.cos(t)).toFixed(1) + '" r="3.2" fill="#fff6d0"/>'; }).join('') + '</svg>';
-  var PTR = '<svg class="econ-ptr" viewBox="0 0 40 56"><path d="M20 54 L4 14 A16 16 0 1 1 36 14 Z" fill="#ffe58f" stroke="#8a5300" stroke-width="3"/><circle cx="20" cy="16" r="6" fill="#c2185b" stroke="#fff3c4" stroke-width="2"/></svg>';
+  // gold rim with light bulbs and a gem of each realm at the four diagonals
+  var RIM = '<svg viewBox="-160 -160 320 320" aria-hidden="true"><defs><linearGradient id="econGold" x1="0" y1="-1" x2="0" y2="1">' +
+    '<stop offset="0" stop-color="#fff0b0"/><stop offset=".45" stop-color="#e9b949"/><stop offset="1" stop-color="#9a5d08"/></linearGradient></defs>' +
+    '<circle r="153" fill="none" stroke="url(#econGold)" stroke-width="11"/><circle r="159" fill="none" stroke="#5a2f00" stroke-width="1.5"/>' +
+    '<circle r="147.5" fill="none" stroke="#5a2f00" stroke-width="1.2"/>' +
+    Array.from({ length: 28 }, function (_, k) { var t = (k + .5) * (360 / 28) * Math.PI / 180;
+      return '<circle class="econ-bulb b' + (k % 2) + '" cx="' + (153 * Math.sin(t)).toFixed(1) + '" cy="' + (-153 * Math.cos(t)).toFixed(1) + '" r="2.9" fill="#fffbe6"/>'; }).join('') +
+    REALMS.map(function (r, k) { var t = (45 + 90 * k) * Math.PI / 180, x = (153 * Math.sin(t)).toFixed(1), y = (-153 * Math.cos(t)).toFixed(1);
+      return '<g transform="translate(' + x + ' ' + y + ') rotate(' + (45 + 90 * k) + ')"><path d="M0 -10L8 0L0 10L-8 0Z" fill="' + r.c[0] + '" stroke="#5a2f00" stroke-width="1.5"/>' +
+        '<path d="M0 -10L8 0L0 0Z" fill="#fff" fill-opacity=".45"/></g>'; }).join('') + '</svg>';
+  var PTR = '<div class="econ-ptr"><svg viewBox="0 0 40 56"><path d="M20 54 L4 14 A16 16 0 1 1 36 14 Z" fill="#ffe58f" stroke="#8a5300" stroke-width="3"/>' +
+    '<path d="M20 9 L26 16 L20 23 L14 16Z" fill="#9b5cff" stroke="#fff3c4" stroke-width="1.6"/><path d="M20 9 L26 16 L20 16Z" fill="#fff" fill-opacity=".5"/></svg>';
+  var IMG = HOOK ? '../img/' : 'img/';                        // lobby art: the games live one folder down
+  PTR += '<img alt="" src="' + IMG + 'wheel_pointer.webp" onload="this.parentNode.classList.add(\'art\')" onerror="this.remove()"></div>';
+  var ICONS = {};
+  REALMS.forEach(function (r) { var im = new Image(); im.onload = function () { ICONS[r.k] = im.src; }; im.src = IMG + 'wheel_icon_' + r.k + '.webp'; });
+  // painted rim (img/wheel_rim.webp): FACE = how far in the wheel face sits so it fills the rim's hole (measured)
+  var FACE = '8%';
   var rot = 0;
 
   var AC = null;                                             // tick and fanfare (the game's own sound is separate)
@@ -3311,16 +3396,48 @@ body.inbonus .econ-plus{display:none}
       g.gain.setValueAtTime(v || .05, t); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g).connect(AC.destination); o.start(t); o.stop(t + d); } catch (e) {}
   }
   var muted = function () { try { return !!(HOOK && HOOK.muted && HOOK.muted()); } catch (e) { return false; } };
+  // Recorded sounds (CasinoApp/audio/<name>.mp3, see AUDIO_LIST.md), decoded into Web Audio buffers on first use so a
+  // fast run of ticks overlaps cleanly. A sound that's missing (or fails) falls back to the synth beeps below.
+  var AUD = HOOK ? '../audio/' : 'audio/', BUF = {}, SYNTH = {
+    wheel_tick: function () { tone(1800, .03, 'square', .035); },
+    wheel_win: function () { [523, 659, 784, 1046, 1318].forEach(function (f, i) { setTimeout(function () { tone(f, .22, 'triangle', .09); }, i * 110); }); },
+    coins: function () { for (var k = 0; k < 5; k++) setTimeout(function (k) { tone(2400 + k * 160, .04, 'square', .025); }.bind(null, k), k * 120); }
+  };
+  SYNTH.wheel_win_big = SYNTH.wheel_win;
+  var VOL = { wheel_tick: .55, tap: .5, panel_open: .6 };      // relative levels (1 = as mastered by the intake)
+  function loadSounds() {
+    if (loadSounds.done || !root.fetch) return; loadSounds.done = true;
+    try { AC = AC || new (root.AudioContext || root.webkitAudioContext)(); } catch (e) { return; }
+    ['wheel_spin', 'wheel_tick', 'wheel_win', 'wheel_win_big', 'coins', 'reward', 'panel_open', 'tap'].forEach(function (n) {
+      BUF[n] = null;
+      fetch(AUD + n + '.mp3').then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })
+        .then(function (a) { return new Promise(function (ok, no) { AC.decodeAudioData(a, ok, no); }); })
+        .then(function (b) { BUF[n] = b; }, function () { delete BUF[n]; });
+    });
+  }
+  function sfx(n) {
+    if (muted()) return;
+    var b = BUF[n];
+    if (b && AC) {
+      try { if (AC.state === 'suspended') AC.resume();
+        var src = AC.createBufferSource(), g = AC.createGain(); src.buffer = b; g.gain.value = VOL[n] || 1;
+        src.connect(g).connect(AC.destination); src.start(); return; } catch (e) {}
+    }
+    if (SYNTH[n]) SYNTH[n]();
+  }
 
   function wheel() {
     var ads = Ads.available();
     var odds = W.prizes.map(function (p, i) { return '<tr><td>' + p.toLocaleString('en-US') + ' credits</td><td>' + (100 * W.weights[i] / SUM).toFixed(W.weights[i] / SUM < .1 ? 1 : 0).replace(/\.0$/, '') + '%</td></tr>'; }).join('');
-    var ov = show('<h2>Lucky Wheel</h2>' + balHtml() + '<div class="econ-wgrid">' +
-      '<div class="econ-wheelbox">' + PTR + '<div class="econ-wheel" style="transform:rotate(' + rot + 'deg)">' + wheelSvg() + '</div>' +
-        '<div class="econ-rim">' + RIM + '</div><div class="econ-hub">SPIN</div><div class="econ-win"></div></div><div>' +
+    var ov = show('<img class="econ-logo" src="' + IMG + 'logo.webp" alt="Four Realms" onerror="this.remove()"><h2>Lucky Wheel</h2>' + balHtml() + '<div class="econ-wgrid">' +
+      '<div class="econ-wheelbox" style="--econ-face:' + FACE + '"><div class="econ-rays"><i></i></div><div class="econ-wglow"></div>' + PTR +
+        '<div class="econ-wheel" style="transform:rotate(' + rot + 'deg)">' + wheelSvg() + '</div><div class="econ-gloss"></div>' +
+        '<div class="econ-rim">' + RIM + '<img alt="" src="' + IMG + 'wheel_rim.webp" onload="this.closest(\'.econ-wheelbox\').classList.add(\'rimart\')" onerror="this.remove()"></div>' +
+        '<div class="econ-hub">SPIN</div><div class="econ-win"></div></div><div>' +
       '<p class="econ-sub econ-ws" style="margin:0 0 6px"></p>' +
       '<div class="econ-row"><button class="econ-btn econ-fs">FREE SPIN</button>' +
         (ads ? '<button class="econ-btn alt econ-as">WATCH AD FOR A SPIN</button>' : '') + '</div>' +
+      (ads ? '<p class="econ-sub econ-asl" style="margin:6px 0 0"></p>' : '') +
       '<p class="econ-foot" style="margin-top:10px">Every spin wins. Each segment is as big as its chance. <a class="econ-ot">Prize odds</a></p>' +
       '<table class="econ-odds" hidden><tr><th style="text-align:left">Prize</th><th style="text-align:right">Chance</th></tr>' + odds + '</table>' + foot + '</div></div>',
       { refresh: function () {
@@ -3329,10 +3446,18 @@ body.inbonus .econ-plus{display:none}
         fs.disabled = !(w.free || w.earned > 0);
         fs.textContent = w.free ? 'FREE SPIN' : w.earned > 0 ? 'SPIN (' + w.earned + ' earned)' : 'FREE SPIN IN ' + hhmmss(w.left);
         $('.econ-ws', ov).textContent = w.free ? 'Your free spin is ready!' : 'Next free spin in ' + hhmmss(w.left) + (w.earned ? ' · ' + w.earned + ' earned spin' + (w.earned > 1 ? 's' : '') + ' saved' : '');
-        if (as) { var a = Credits.adStatus(); as.disabled = adBusy || !a.left; }
+        if (as) {
+          var a = Credits.adStatus();
+          as.disabled = adBusy || !a.wheelLeft || a.wait > 0;
+          $('.econ-asl', ov).textContent = !a.wheelLeft ? (a.left ? 'No more ad spins today' : 'No more ads today') :
+            a.wheelLeft + ' ad spin' + (a.wheelLeft > 1 ? 's' : '') + ' left today' + (a.wait > 0 ? ' · next in ' + Math.ceil(a.wait / 1000) + ' s' : '');
+        }
         refreshBal();
       } });
-    var spinning = false;
+    var spinning = false, pan = $('.econ-pan', ov), hubImg = new Image();
+    hubImg.onload = function () { var h = $('.econ-hub', ov); h.style.setProperty('--econ-hubimg', 'url("' + hubImg.src + '")'); h.classList.add('art'); };
+    hubImg.src = IMG + 'wheel_hub.webp';
+    pan.classList.add('econ-realm'); pan.style.setProperty('--econ-bgimg', 'url("' + IMG + 'lobby_bg.webp")');
     wirePrivacy(ov);
     $('.econ-ot', ov).onclick = function () { var t = $('.econ-odds', ov); t.hidden = !t.hidden; };
     var as = $('.econ-as', ov); if (as) as.onclick = function () { watchAd('wheel', as); };
@@ -3347,6 +3472,8 @@ body.inbonus .econ-plus{display:none}
       if (!r) { open.refresh(); return; }
       spinning = true; open.locked = true;
       $('.econ-fs', ov).disabled = true; if (as) as.disabled = true; $('.econ-win', ov).innerHTML = '';
+      var wbox = $('.econ-wheelbox', ov); wbox.classList.add('spinning'); sfx('wheel_spin');
+      Array.prototype.forEach.call(ov.querySelectorAll('.econ-hit.on'), function (h) { h.classList.remove('on'); });
       var seg = SEG.filter(function (s) { return s.i === r.idx; })[0];
       var at = seg.a0 + (seg.a1 - seg.a0) * (.2 + .6 * Math.random());   // a random spot inside the winning segment
       var start = rot, base = ((start % 360) + 360) % 360, target = start + 360 * 6 + ((360 - at - base) % 360 + 360) % 360;
@@ -3359,14 +3486,15 @@ body.inbonus .econ-plus{display:none}
         el.style.transform = 'rotate(' + a.toFixed(2) + 'deg)';
         var sNow = segAt(a);
         if (sNow !== lastSeg && now - lastTick > 45) {     // a segment edge passed the pointer
-          lastSeg = sNow; lastTick = now; if (!muted()) tone(1800, .03, 'square', .035);
+          lastSeg = sNow; lastTick = now; sfx('wheel_tick');
           ptr.classList.remove('tick'); void ptr.offsetWidth; ptr.classList.add('tick');
         }
         if (t < 1) requestAnimationFrame(frame);
         else { rot = target % 360; el.style.transform = 'rotate(' + rot + 'deg)'; done(); }
       })(t0);
       function done() {
-        spinning = false; open.locked = false;
+        spinning = false; open.locked = false; wbox.classList.remove('spinning');
+        var hit = ov.querySelector('.econ-hit[data-k="' + SEG.indexOf(seg) + '"]'); if (hit) hit.classList.add('on');
         celebrate(ov, r.prize);
         Credits.ackWheel(r.id);
         open.refresh();
@@ -3381,11 +3509,12 @@ body.inbonus .econ-plus{display:none}
   function celebrate(ov, prize, late) {
     var box = $('.econ-wheelbox', ov), win = $('.econ-win', ov);
     win.innerHTML = '<b>+' + prize.toLocaleString('en-US') + '</b><small>' + (late ? 'FROM YOUR LAST SPIN' : 'CREDITS') + '</small>';
-    if (!muted()) [523, 659, 784, 1046, 1318].forEach(function (f, i) { setTimeout(function () { tone(f, .22, 'triangle', .09); }, i * 110); });
+    sfx(prize >= 700 ? 'wheel_win_big' : 'wheel_win'); setTimeout(function () { sfx('coins'); }, 450);
     for (var i = 0; i < 26; i++) {
       var s = doc.createElement('div'), a = Math.random() * Math.PI * 2, d = 60 + Math.random() * 110;
       s.className = 'econ-spark'; s.style.setProperty('--dx', (Math.cos(a) * d).toFixed(0) + 'px'); s.style.setProperty('--dy', (Math.sin(a) * d).toFixed(0) + 'px');
-      s.style.animationDelay = (Math.random() * .25).toFixed(2) + 's'; if (i % 3 === 0) s.style.background = '#fff';
+      s.style.animationDelay = (Math.random() * .25).toFixed(2) + 's';
+      var sc = SPARKS[i % SPARKS.length]; s.style.background = sc; s.style.boxShadow = '0 0 8px ' + sc;
       box.appendChild(s); setTimeout(function (x) { x.remove(); }.bind(null, s), 1500);
     }
     // coins fly from the wheel into the balance, which counts up
@@ -3395,7 +3524,7 @@ body.inbonus .econ-plus{display:none}
       var c = doc.createElement('div'); c.className = 'econ-coin';
       c.style.left = (from.left + from.width / 2) + 'px'; c.style.top = (from.top + from.height / 2) + 'px'; doc.body.appendChild(c);
       setTimeout(function () { c.style.transform = 'translate(' + (dest.left + dest.width / 2 - from.left - from.width / 2 + (Math.random() - .5) * 20) + 'px,' + (dest.top + dest.height / 2 - from.top - from.height / 2) + 'px) scale(.6)'; c.style.opacity = '.2'; }, 350 + k * 60);
-      setTimeout(function () { c.remove(); if (!muted() && k % 2 === 0) tone(2400 + k * 80, .04, 'square', .025); }, 1200 + k * 60);
+      setTimeout(function () { c.remove(); }, 1200 + k * 60);
     })(k);
     var t0 = performance.now() + 500;
     (function count(now) {
