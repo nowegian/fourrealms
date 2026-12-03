@@ -891,11 +891,11 @@ const ENGINE = (() => {
   const FG = {COLLECT_STEP:4, MAX_MULT:3, ORB_K:1.8, MIN_PAY:5};  // MIN_PAY: free games always pay at least this many times the bet  // every 4 collections raise the orb multiplier (x2, then x3)
   const CHANCE = {CRACK:0, LUCKY:1/400, PEEK:1/30};   // PEEK: Frostfang peeks in from the left (Diamond Hunt attempt)  // surprise features on regular spins; LUCKY: 1 or 2 moons start the free games anyway
   const JP = {MINI:20, MINOR:50, MAJOR:300}; // x bet seeds (MAJOR also grows)
-  const GRAND_SEED = 9000;           // dollars, same at every bet, grows from here
+  const GRAND_SEED = 9000;           // dollars at 1¢, scaled with the denomination (jpS), grows from here
   const GRAND_K = 0.04;              // share of every bet paid back through the GRAND, at any bet size
   const HOLD_SPIN_RATE = 1/33.7;      // Hold & Spin spins played per base-game spin (measured; set by calibration)
   // chance a GRAND orb lands on one Hold & Spin spin: proportional to the bet, so every bet has the same payback
-  const grandChance = bet => Math.min(1, GRAND_K*bet/GRAND_SEED/HOLD_SPIN_RATE);
+  const grandChance = (bet, d) => Math.min(1, GRAND_K*bet/(GRAND_SEED*jpS(d||UNIT))/HOLD_SPIN_RATE);
   // random numbers: tests and sims can swap ENGINE.RANDOM (same hook as Moonhorn and the kit); setRng(f) does the same
   const rng = () => api.RANDOM();
   // Hold & Spin: 5 rows x 5 reels (25 spots). The 3 reel rows bring their orbs in, 2 empty rows are added below.
@@ -965,7 +965,7 @@ const ENGINE = (() => {
   // Diamond Hunt starts they turn into diamonds on the bonus board and keep their value (Frostfang collects them).
   const GEMVAL = {K:0.47, JPK:3.8};   // K scales gem credit values (like diamonds); JPK scales each jackpot's chance on a gem
   function gemValue(bet){
-    const denom=UNIT, vals=Object.assign({MINI:JPF.MINI_CR*denom, MINOR:JPF.MINOR_CR*denom}, JPF.SEED);
+    const vals=jpBase(UNIT);
     let y=rng(); for(const k of ['GRAND','MAJOR','MAXI','MINOR','MINI']){ if((y-=GEMVAL.JPK*JPF.SHARE[k]*bet/vals[k])<0) return {jp:k}; }
     return {cash:money(cashOf([1,1,2,2,3,5,8][Math.floor(rng()*7)]*MOON.DVAL*GEMVAL.K*bet,bet))};
   }
@@ -1037,14 +1037,18 @@ const ENGINE = (() => {
   }
   // ===== Snowball Fight jackpot feature =====
   // Any wild that lands on a regular spin can start it. MINI and MINOR are fixed credits, so their dollar value follows the
-  // denomination; MAXI, MAJOR and GRAND are progressives in dollars, the same at every denomination.
-  // Each prize returns a fixed share of every bet: its chance per spin is SHARE x bet / value. Bigger bets start the
-  // Snowball Fight more often, and bigger denominations make the progressives more likely.
+  // denomination; MAXI, MAJOR and GRAND are progressives whose seeds (stated in dollars at 1¢) scale with the
+  // denomination too: GRAND $12,000 at 1¢, $120,000 at 10¢, $12,000,000 at $10. Every denomination has its own meters.
+  // Each prize returns a fixed share of every bet: its chance per spin is SHARE x bet / value. Bigger bets (more credits)
+  // start the Snowball Fight more often; the denomination alone doesn't change the odds.
   const JPF = {MINI_CR:1000, MINOR_CR:5000, SEED:{MAXI:1000, MAJOR:6000, GRAND:12000},
     SHARE:{MINI:0.03, MINOR:0.015, MAXI:0.008, MAJOR:0.008, GRAND:0.01},
     GROW:{MAXI:0.004, MAJOR:0.003, GRAND:0.003}};   // share of every bet added to each progressive meter
+  const jpS = d => Math.round(d*100);   // jackpot scale: the denomination in cents (seeds are stated for 1¢)
+  // every prize's value in dollars at its seed, at denomination d
+  const jpBase = d => ({MINI:JPF.MINI_CR*d, MINOR:JPF.MINOR_CR*d, MAXI:JPF.SEED.MAXI*jpS(d), MAJOR:JPF.SEED.MAJOR*jpS(d), GRAND:JPF.SEED.GRAND*jpS(d)});
   function jpOdds(denom, mult){
-    const bet=50*mult*denom, v=Object.assign({MINI:JPF.MINI_CR*denom, MINOR:JPF.MINOR_CR*denom}, JPF.SEED), per={};
+    const bet=50*mult*denom, v=jpBase(denom), per={};
     let fight=0; for(const k in JPF.SHARE){ per[k]=JPF.SHARE[k]*bet/v[k]; fight+=per[k]; }
     return {per, fight};
   }
@@ -1163,7 +1167,7 @@ const ENGINE = (() => {
   // one gold coin value: cash, or now and then a jackpot (chance proportional to bet / jackpot value)
   function coinValue(st, bet, cashK){
     // per-coin jackpot chance for prize k: JPK x SHARE_k x bet / value_k, so each jackpot's payback is the same at every bet
-    const vals=Object.assign({MINI:JPF.MINI_CR*st.denom, MINOR:JPF.MINOR_CR*st.denom}, JPF.SEED);
+    const vals=jpBase(st.denom);
     const sk=st.many?MOON.SAPPHIRE_K:1;
     let y=rng(); for(const k of ['GRAND','MAJOR','MAXI','MINOR','MINI']){ const p=sk*MOON.JPK*JPF.SHARE[k]*bet/vals[k]; if((y-=p)<0) return {jp:k}; }
     return {cash:money(cashOf([1,1,1,2,2,3,4,6,10,15][Math.floor(rng()*10)]*(cashK||MOON.VAL)*sk*bet,bet))};
@@ -1177,7 +1181,7 @@ const ENGINE = (() => {
   const diaCash=(bet,k)=>money(cashOf([1,1,2,2,3,5,8][Math.floor(rng()*7)]*MOON.DVAL*(k||1)*bet,bet));
   // a diamond value: credits, or now and then a jackpot (same per-value jackpot odds as gold coins)
   function diaValue(st, bet){
-    const vals=Object.assign({MINI:JPF.MINI_CR*st.denom, MINOR:JPF.MINOR_CR*st.denom}, JPF.SEED);
+    const vals=jpBase(st.denom);
     const sk=st.many?MOON.SAPPHIRE_K:1;
     let y=rng(); for(const k of ['GRAND','MAJOR','MAXI','MINOR','MINI']){ if((y-=sk*MOON.JPK*JPF.SHARE[k]*bet/vals[k])<0) return {jp:k}; }
     return {cash:diaCash(bet,sk)};
@@ -1285,7 +1289,7 @@ const ENGINE = (() => {
     const min=Math.round(MOON.MIN_PAY*bet*100)/100, add=Math.max(0, Math.round((min-st.pot)*100)/100);
     st.pot=Math.round((st.pot+add)*100)/100; return add;
   }
-  const api = {freeTop,HUNT_MIX,LINES,GEMS,GEMVAL,SCATTER,LINE,BASE_W,FREE_W,HOLD,FG,CHANCE,FREE_GAMES,freeStart,freeSpin,crackRoll,crackOrbs,JPF,jpOdds,wildRoll,snowFight,setUnit:u=>{UNIT=u}, moonEnsure, moonSnow, moonFinish,SYM,PAY,JP,GRAND_SEED,GRAND_K,HOLD_SPIN_RATE,grandChance,MOON,inZone,moonStart,moonGrid,moonResolve,spinGrid,evaluate,holdStep,holdTotal,orbValue,RANDOM:Math.random,setRng:f=>{api.RANDOM=f}};
+  const api = {freeTop,HUNT_MIX,LINES,GEMS,GEMVAL,SCATTER,LINE,BASE_W,FREE_W,HOLD,FG,CHANCE,FREE_GAMES,freeStart,freeSpin,crackRoll,crackOrbs,JPF,jpS,jpBase,jpOdds,wildRoll,snowFight,setUnit:u=>{UNIT=u}, moonEnsure, moonSnow, moonFinish,SYM,PAY,JP,GRAND_SEED,GRAND_K,HOLD_SPIN_RATE,grandChance,MOON,inZone,moonStart,moonGrid,moonResolve,spinGrid,evaluate,holdStep,holdTotal,orbValue,RANDOM:Math.random,setRng:f=>{api.RANDOM=f}};
   return api;
 })();
 if(typeof module!=='undefined') module.exports=ENGINE;
@@ -1922,9 +1926,9 @@ const ffRect=()=>($('beast').querySelector('.ffbox')||$('beast')).getBoundingCli
 pose('idle');
 
 // ---------- state ----------
-// casino-style bets: 50 fixed lines x 1-5 credits per line x denomination
-const DENOMS=[0.01,0.02,0.05], MULTS=[1,2,3,4,5], MAXM=[4,4,4];
-const dLabel=d=>Math.round(d*100)+'¢';
+// casino-style bets: 50 fixed lines x 1-5 credits per line x denomination (1¢ to $10)
+const DENOMS=[0.01,0.02,0.05,0.10,0.25,1,5,10], MULTS=[1,2,3,4,5], MAXM=[4,4,4,4,4,4,4,4];
+const dLabel=d=>d>=1?'$'+d:Math.round(d*100)+'¢';
 const START=100;
 const fresh=()=>({credit:START,denI:1,multI:0,speed:1,acc:{MAXI:0,MAJOR:0,GRAND:0}});
 let S=fresh();
@@ -1941,6 +1945,10 @@ const NET={db:null,uid:null,on:false,ro:false,ep:z3(),others:z3(),mine:{ge:0,g:0
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const r4=v=>Math.round(v*10000)/10000;
 // ---------- Claude database ----------
+// Progressive meters hold growth in dollars at 1¢; the shown value is (seed + growth) x the denomination in cents (E.jpS).
+// In this browser every denomination has its own meters (S.accs[cents]); shared over the Claude database, all
+// denominations use one pool (S.acc), each bet adding its share divided by the same scale.
+const accNow=()=>{if(NET.on)return S.acc;const c=E.jpS(denom());return S.accs[c]=S.accs[c]||{MAXI:0,MAJOR:0,GRAND:0};};
 function applyAcc(){if(!NET.on)return;for(const f in JK)S.acc[JK[f]]=r4(NET.others[f]+NET.mine[f]);}
 function sumOthers(){const o=z3();for(const d of NET.docs){if(d.id===NET.uid)continue;const v=d.data()||{};
   for(const f in JK)if(v[f+'e']===NET.ep[f]&&typeof v[f]==='number')o[f]+=Math.max(0,Math.min(v[f],1e6));}
@@ -1954,11 +1962,11 @@ async function queueSave(){if(!NET.on||NET.ro)return;if(NET.sBusy){NET.sAgain=tr
  try{do{NET.sAgain=false;await wait(1500);await NET.db.doc('data/users/'+NET.uid+'/save').set({credit:S.credit,denI:S.denI,multI:S.multI,speed:S.speed,bank:S.bank||'$'});}while(NET.sAgain);}
  catch(e){if(e&&e.code==="invalid_argument")writeFailed();}NET.sBusy=false;}
 // every spin feeds the three progressives a share of the bet (dollars)
-function jpAdd(b){const add={g:b*E.JPF.GROW.GRAND,j:b*E.JPF.GROW.MAJOR,x:b*E.JPF.GROW.MAXI};
+function jpAdd(b){b/=E.jpS(denom());const add={g:b*E.JPF.GROW.GRAND,j:b*E.JPF.GROW.MAJOR,x:b*E.JPF.GROW.MAXI};
  if(NET.on){for(const f in JK)NET.mine[f]=Math.round((NET.mine[f]+add[f])*1e6)/1e6;applyAcc();queueContrib();}
- else for(const f in JK)S.acc[JK[f]]=r4(S.acc[JK[f]]+add[f]);}
+ else{const a=accNow();for(const f in JK)a[JK[f]]=r4(a[JK[f]]+add[f]);}}
 async function jpWon(k){const f=JF[k];if(!f)return;const ef=f+'e';
- S.acc[k]=0;
+ accNow()[k]=0;
  if(!NET.on)return;
  // start the next round for everyone: everybody's old contributions stop counting
  NET.ep[f]++;syncEpochs();NET.others[f]=0;applyAcc();drawMeters();
@@ -1998,6 +2006,8 @@ const SPD=()=>bonusNow()?1:S.speed;
 const RSF=()=>[1.3,1,0.7,0.45][SPD()-1];
 const SF=()=>1.3;
 if(S.betI!=null||!S.acc||S.acc.MAXI==null){delete S.betI;S.denI=S.denI??1;S.multI=S.multI??0;S.acc={MAXI:0,MAJOR:0,GRAND:0};}
+// a save from before per-denomination meters: its meters (dollars, shared by 1¢-5¢) become the 1¢ meters
+if(!S.accs||typeof S.accs!=='object'){S.accs={1:S.acc};if(!NET.on)S.acc={MAXI:0,MAJOR:0,GRAND:0};}
 S.denI=Math.min(S.denI,DENOMS.length-1);S.multI=Math.min(S.multI,MAXM[S.denI]);
 const denom=()=>DENOMS[S.denI], mult=()=>MULTS[S.multI];
 // dollars -> whole credits at the current denomination
@@ -2010,7 +2020,7 @@ const bet=()=>Math.round(50*mult()*denom()*100)/100;
 const fmt=v=>'$'+(Math.round(v*100)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const r10=v=>{const s=10*denom();return Math.round(Math.floor(v/s+1e-9)*s*100)/100};
 // MINI and MINOR: fixed credits (their dollar value follows the denomination). MAXI, MAJOR, GRAND: shared progressives in dollars.
-const jpVals=()=>({MINI:Math.round(E.JPF.MINI_CR*denom()*100)/100,MINOR:Math.round(E.JPF.MINOR_CR*denom()*100)/100,MAXI:r10(E.JPF.SEED.MAXI+S.acc.MAXI),MAJOR:r10(E.JPF.SEED.MAJOR+S.acc.MAJOR),GRAND:r10(E.JPF.SEED.GRAND+S.acc.GRAND)});
+const jpVals=()=>{const s=E.jpS(denom()),a=accNow();return {MINI:Math.round(E.JPF.MINI_CR*denom()*100)/100,MINOR:Math.round(E.JPF.MINOR_CR*denom()*100)/100,MAXI:r10((E.JPF.SEED.MAXI+a.MAXI)*s),MAJOR:r10((E.JPF.SEED.MAJOR+a.MAJOR)*s),GRAND:r10((E.JPF.SEED.GRAND+a.GRAND)*s)};};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms*SF()));
 function drawMeters(){const j=jpVals();for(const k in j)$('jp'+k).querySelector('i').textContent=fmt(j[k]);
  const crs=Math.floor(S.credit/denom()+1e-6).toLocaleString();
@@ -2639,13 +2649,13 @@ $('info').onclick=()=>{const u=bet()/50;let pt='';for(const s of ['F','P','S','B
  <b>Emerald</b>: 2 extra starting spins (5 instead of 3).<br>
  The reels grow to <b>8 rows by 5 reels</b> and Frostfang's grid starts at 2×2. <b>Gold coins</b> land anywhere and pay their credits or jackpot (MINI, MINOR, MAXI, MAJOR or GRAND) only when they land <b>inside the grid</b>. <b>Diamonds</b> land only <b>outside</b> the grid: after each spin the grid travels to every diamond, nearest first, and collects it. Diamonds pay credits or a jackpot; <b>+1 SPIN</b> diamonds add a spin. <b>+1 SPIN gold coins</b> land only inside the grid and add a spin. Finishing the 2×2 takes 5 diamonds, the 3×3 takes 4, then 3 each; every finished grid adds 2 to 4 spins. The grid stops growing at 5×5 unless a ruby triggered the hunt. Every spin at least one gold coin lands inside the grid, and Frostfang sometimes throws snowballs: inside the grid they become gold coins or +1 SPIN gold coins, outside they become diamonds he goes to get, or gold coins. The hunt starts with <b>3 spins</b> and the pot pays when the spins run out. The hunt always pays at least <b>${E.MOON.MIN_PAY}× the bet</b>.<br>On regular spins every gem shows a <b>credit value or a jackpot</b>. It pays nothing and blocks lines on that spin, but when the Diamond Hunt starts, the gems on screen <b>turn into diamonds in the same spots</b>, keeping their value, and Frostfang goes to collect them first.</p>
  <h4>Snowball Fight jackpot feature</h4><p>${ART.W} Any <b>wild</b> that lands on a regular spin can start the Snowball Fight at random. The more credits per line you bet, the more often it starts. The screen switches to <b>15 snowballs</b>: tap them one by one until 3 matching jackpots show, and you win that jackpot.</p>
- <h4>Bets</h4><p>50 fixed lines. Pick a denomination (1¢, 2¢ or 5¢), then 1 to 5 credits per line (50 to 250 credits). Bets run from $0.50 to $12.50. New players start with $100, and your balance is saved between visits. Use <b>ADD $100</b> to top up.</p>
+ <h4>Bets</h4><p>50 fixed lines. Pick a denomination (1¢, 2¢, 5¢, 10¢, 25¢, $1, $5 or $10), then 1 to 5 credits per line (50 to 250 credits). Bets run from $0.50 to $2,500. New players start with $100, and your balance is saved between visits. Use <b>ADD $100</b> to top up.</p>
  <h4>Jackpots</h4><p><b>MINI</b> (${E.JPF.MINI_CR.toLocaleString()} credits) and <b>MINOR</b> (${E.JPF.MINOR_CR.toLocaleString()} credits) are fixed credit prizes, so their dollar value follows your denomination: at ${Math.round(denom()*100)}¢ that's ${fmt(jpVals().MINI)} and ${fmt(jpVals().MINOR)}.<br>
- <b>MAXI</b> (starts at ${fmt(E.JPF.SEED.MAXI)}), <b>MAJOR</b> (starts at ${fmt(E.JPF.SEED.MAJOR)}) and <b>GRAND</b> (starts at ${fmt(E.JPF.SEED.GRAND)}) are progressives shared by every player. They grow with every spin and are worth the same dollars at every denomination; bigger bets make them more likely. At your bet of ${fmt(bet())}: ${(()=>{const o=E.jpOdds(denom(),mult());return ['MINI','MINOR','MAXI','MAJOR','GRAND'].map(k=>`${k} about 1 in ${Math.round(1/o.per[k]).toLocaleString()} spins`).join(', ')})()}.</p>
+ <b>MAXI</b> (starts at ${fmt(E.jpBase(denom()).MAXI)}), <b>MAJOR</b> (starts at ${fmt(E.jpBase(denom()).MAJOR)}) and <b>GRAND</b> (starts at ${fmt(E.jpBase(denom()).GRAND)}) at this denomination are progressives that grow with every spin. Their starting values scale with the denomination (GRAND: $12,000 at 1¢, $120,000 at 10¢, $12,000,000 at $10), and each denomination has its own meters. More credits per line make them more likely. At your bet of ${fmt(bet())}: ${(()=>{const o=E.jpOdds(denom(),mult());return ['MINI','MINOR','MAXI','MAJOR','GRAND'].map(k=>`${k} about 1 in ${Math.round(1/o.per[k]).toLocaleString()} spins`).join(', ')})()}.</p>
  <h4>Payout &amp; odds (Minnesota standard)</h4>
  <p>Built to the payout rule in Minnesota's tribal-state compacts for video games of chance: a game not affected by player skill must return at least 80% and no more than 95% of the amount wagered.</p>
  <ul><li><b>Theoretical return: about 94% at every bet</b> (under the 95% cap). Measured over 120 million simulated spins at $0.50, $3.00 and $12.50. This includes the 1% of each bet that grows the MAXI, MAJOR and GRAND meters. Every jackpot pays back a fixed share of each bet, so the return is the same at every bet.</li>
- <li>Odds per spin: Moonrise Free Games about 1 in 110 (6.3 games on average). Diamond Hunt about 1 in 120 (about 15 spins on average). Snowball Fight about 1 in 600 at 1 credit per line, down to about 1 in 120 at 5 credits per line on 5¢. GRAND from about 1 in 2,000,000 at $0.50 to about 1 in 75,000 at $12.50.</li>
+ <li>Odds per spin: Moonrise Free Games about 1 in 110 (6.3 games on average). Diamond Hunt about 1 in 120 (about 15 spins on average). Snowball Fight about 1 in 600 at 1 credit per line, down to about 1 in 120 at 5 credits per line, at every denomination. Snowball GRAND from about 1 in 2,400,000 spins at 1 credit per line to about 1 in 480,000 at 5.</li>
  <li>Even at the smallest bet ($0.50, about 1 in 2,000,000), the GRAND is far more likely than the compacts' 1 in 17,000,000 limit, and every advertised award hits much more often than once in 100 million games.</li>
  <li>Every spin is independent. Past results never change the odds.</li></ul>
  <p style="opacity:.6">Play money only. A real-money machine needs independent lab certification and approval by the Minnesota Department of Public Safety.</p>`;$('pays').classList.remove('hidden')};

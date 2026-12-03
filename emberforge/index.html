@@ -838,11 +838,16 @@ body.a-ui_btn :is(#menu,#sndMenu) .btn.wide{height:52px;font-size:14px;padding:0
     /* ---------- jackpots ---------- */
     // Each jackpot: { label, x (times bet) | seed (dollars), cap (dollars, optional), share (of total bet paid by it),
     //                 contrib (share of each bet added to a progressive meter) }
+    // Seeds and caps are stated for C.jackpotDenom (cents per credit, default 1) and scale with the denomination:
+    // a $12,000 seed at 1c is $120,000 at 10c, so each jackpot is the same multiple of the bet at every denomination.
     E.jackpotKeys = () => Object.keys(C.jackpots || {});
+    E.jpScale = ctx => ((ctx && ctx.denom) || 1) / (C.jackpotDenom || 1);
+    E.jpSeed = (k, ctx) => C.jackpots[k].seed * E.jpScale(ctx);              // dollars
+    E.jpCap = (k, ctx) => (C.jackpots[k].cap || Infinity) * E.jpScale(ctx);  // dollars
     E.jackpotDollars = function (k, mult, ctx) {
       const J = C.jackpots[k], betD = BET * mult * (ctx.denom || 1) / 100;
-      if (J.x) return Math.min(J.x * betD, J.cap || Infinity);
-      return (ctx.progressive && ctx.progressive[k] != null) ? ctx.progressive[k] : J.seed;
+      if (J.x) return Math.min(J.x * betD, E.jpCap(k, ctx));
+      return (ctx.progressive && ctx.progressive[k] != null) ? ctx.progressive[k] : E.jpSeed(k, ctx);
     };
     E.jackpotCredits = (k, mult, ctx) => {
       const c = Math.floor(E.jackpotDollars(k, mult, ctx) * 100 / (ctx.denom || 1));
@@ -854,7 +859,7 @@ body.a-ui_btn :is(#menu,#sndMenu) .btn.wide{height:52px;font-size:14px;padding:0
       const H = C.features.hold, betD = BET * mult * (ctx.denom || 1) / 100, o = {}; let sum = 0;
       for (const k of E.jackpotKeys()) {
         const J = C.jackpots[k]; if (!J.share) continue;
-        const valX = (J.x ? Math.min(J.x, (J.cap || Infinity) / betD) : J.seed / betD);
+        const valX = (J.x ? Math.min(J.x, E.jpCap(k, ctx) / betD) : E.jpSeed(k, ctx) / betD);
         o[k] = J.share / valX / H.orbsPerSpin; sum += o[k];
       }
       const cap = H.maxJackpotShare || 0.5;
@@ -1052,7 +1057,7 @@ const GAME = {
   betCredits: 50,                // credits per 1x bet (lines games: 1 credit per line)
   winStep: 10,                   // every win is a whole number of these credit steps (x bet multiplier)
   multipliers: [1, 2, 3, 4, 5],
-  denoms: [1, 2, 5],             // cents per credit
+  denoms: [1, 2, 5, 10, 25, 100, 500, 1000],   // cents per credit: 1¢ … $10; jackpot seeds and caps scale with it (stated for 1¢)
   startBalance: 100,             // dollars
   maxWinX: 5000,                 // cap per round, jackpots excluded
 
@@ -1240,9 +1245,20 @@ if (S.fast == null || 'speed' in S) { S.fast = !!(S.fast || S.speed > 1); delete
 // Fast plays the base game at double speed; free games and the hold bonus always run at normal speed.
 let bonus = false; const speed = () => S.fast && !bonus ? 2 : 1;
 function save() { try { localStorage.setItem(SAVE, JSON.stringify(S)); } catch (e) {} }
-// progressive meters start at their seed; a save from before a seed was raised is lifted to the new seed
-for (const k of E.jackpotKeys()) if (C.jackpots[k].seed && !(S.prog[k] >= C.jackpots[k].seed * 100)) S.prog[k] = C.jackpots[k].seed * 100;
 S.mi = Math.min(S.mi, C.multipliers.length - 1); S.di = Math.min(S.di, C.denoms.length - 1);
+// Progressive meters (cents), one set per denomination (S.progs[denom]): seeds scale with the denomination (E.jpSeed).
+// S.prog is the current denomination's set. A save from before per-denomination meters gives its meter to the base
+// denomination; a meter below its seed (seed raised since) is lifted to it.
+S.progs = S.progs || {};
+if (S.prog && Object.keys(S.prog).length && !S.progs[C.jackpotDenom || 1]) S.progs[C.jackpotDenom || 1] = S.prog;
+Reflect.deleteProperty(S, 'prog');
+const jpSeedCents = (k, d) => Math.round(E.jpSeed(k, { denom: d || C.denoms[S.di] }) * 100);
+function meters(d) {
+  d = d || C.denoms[S.di]; const m = S.progs[d] = S.progs[d] || {};
+  for (const k of E.jackpotKeys()) if (C.jackpots[k].seed && !(m[k] >= jpSeedCents(k, d))) m[k] = jpSeedCents(k, d);
+  return m;
+}
+Object.defineProperty(S, 'prog', { get: () => meters(), enumerable: false });   // not saved: S.progs is
 // winnings from a round that never finished (page closed mid-bonus) are paid now; shown once the page is up
 const recovered = S.pend > 0 ? S.pend : 0;
 if (recovered) { S.cents += recovered; S.pend = 0; }
@@ -1527,6 +1543,7 @@ function fitLayout() {
     const ui = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui')) || 1;   // #jps sits in the zoomed #top
     document.documentElement.style.setProperty('--jpw', Math.max(380, Math.round(fb.width * Math.min(1, win) / ui)) + 'px'); }
   ['bal', 'bet', 'win'].forEach(id => fitText($(id)));   // panel sizes follow the window
+  document.querySelectorAll('#jps .jp span').forEach(fitText);
   const m = $('mascotA').hidden ? $('mascot') : $('mascotA'), mach = $('machine');
   m.style.height = m.style.bottom = m.style.clipPath = ''; mach.style.translate = head ? `0 ${Math.round(head * cell / 2)}px` : '';
   if (behind) {
@@ -1603,7 +1620,7 @@ function setVal(el, txt) {
 function hud() {
   setVal($('bal'), S.unit === '$' ? money(S.cents) : Math.floor(S.cents / denom()).toLocaleString() + ' CR');
   setVal($('bet'), fmtCr(betCr()));
-  $('denom').textContent = denom() + '¢';
+  $('denom').textContent = denom() >= 100 ? '$' + denom() / 100 : denom() + '¢';
   $('fast').textContent = S.fast ? 'ON' : 'OFF'; $('fast').classList.toggle('on', S.fast);
   $('snd').textContent = S.mute ? '🔇' : '♪'; $('snd').classList.toggle('on', !S.mute);
   ['denom', 'menuBtn'].forEach(id => $(id).disabled = busy);
@@ -1617,12 +1634,14 @@ function hud() {
 }
 function jpHud() {
   const box = $('jps'); if (!box.children.length) for (const k of E.jackpotKeys()) {
-    const d = document.createElement('div'); d.className = 'jp ' + k; d.id = 'jp_' + k; d.innerHTML = `<b>${C.jackpots[k].label}</b><span></span>`;
+    const d = document.createElement('div'); d.className = 'jp ' + k; d.id = 'jp_' + k; d.innerHTML = `<b>${C.jackpots[k].label}</b><span class="fit"></span>`;
     if (imgURL('plaque_' + k)) { d.classList.add('plaque'); d.style.setProperty('--pl', `url(${imgURL('plaque_' + k)})`); }   // drawn jackpot plaque
     box.appendChild(d);
   }
   if (!box.dataset.n) { box.dataset.n = E.jackpotKeys().length; box.style.setProperty('--jpn', box.dataset.n); box.classList.add('jpn' + box.dataset.n); }
-  for (const k of E.jackpotKeys()) $('jp_' + k).querySelector('span').textContent = money(Math.round(E.jackpotDollars(k, mult(), ctx()) * 100));
+  // $10,000 and up without cents (big denominations reach $12,000,000); the text shrinks to fit its plaque
+  for (const k of E.jackpotKeys()) { const c = Math.round(E.jackpotDollars(k, mult(), ctx()) * 100);
+    setVal($('jp_' + k).querySelector('span'), c >= 1e6 ? '$' + Math.floor(c / 100).toLocaleString('en-US') : money(c)); }
 }
 function winLine(t) { const w = $('winLine'); w.textContent = t || ''; w.classList.toggle('on', !!t); }
 // the message ribbon above the reels: long text shrinks so the ribbon stays a little wider than the reels at most;
@@ -2125,7 +2144,7 @@ async function jackpotWon(j) {
   if (plq) await banner(`<div class="plqbig" style="--pl:url(${plq})"><span>${fmtCr(j.credits)}</span></div><h2>JACKPOT!</h2>`, 3600, true);
   else await banner(`<h1>${J.label} JACKPOT</h1><h2>${fmtCr(j.credits)}</h2>`, 3600);
   el && el.classList.remove('hit');
-  if (J.seed) { S.prog[j.key] = J.seed * 100; save(); jpHud(); }
+  if (J.seed) { S.prog[j.key] = jpSeedCents(j.key); save(); jpHud(); }
 }
 
 /* ================= help ================= */
@@ -2140,7 +2159,7 @@ function help() {
   ${C.colossal ? `<h2>Giant Symbols</h2><p>${Object.keys(C.colossal.syms).map(id => C.symbols[id].name).join(', ')} can land as giant symbols: ${E.blockSizes('base').map(s => s.key.replace('x', '×')).reverse().join(', ')}${E.blockSizes('base').some(s => s.w === E.REELS && s.h === Math.max(...E.ROWS)) ? ' (the whole screen)' : ''}. A giant symbol counts as that symbol in every space it covers${Object.keys(C.colossal.syms).some(id => C.symbols[id].kind === 'wild') ? '; a giant wild substitutes in every space it covers' : ''}.</p>` : ''}
   ${window.BONUS && BONUS.help ? BONUS.help() : ''}
   ${E.jackpotKeys().length && !H && !(window.BONUS && BONUS.jackpots) ? `<h2>Jackpots</h2><p>Jackpot feature coming soon: the meters are on display but can't be won yet.</p>` : ''}
-  ${H ? `<h2>Jackpots</h2><p>${E.jackpotKeys().map(k => { const J = C.jackpots[k]; return J.x ? `${J.label}: ${J.x}× the bet${J.cap ? ` (up to $${J.cap.toLocaleString()})` : ''}` : `${J.label}: progressive, starts at $${J.seed.toLocaleString()} and grows with every bet`; }).join(' · ')}.</p>` : ''}
+  ${H ? `<h2>Jackpots</h2><p>${E.jackpotKeys().map(k => { const J = C.jackpots[k]; const c = { denom: denom() }; return J.x ? `${J.label}: ${J.x}× the bet${J.cap ? ` (up to $${E.jpCap(k, c).toLocaleString()} at this denomination)` : ''}` : `${J.label}: progressive, starts at $${E.jpSeed(k, c).toLocaleString()} at this denomination and grows with every bet`; }).join(' · ')}. Each denomination has its own jackpot meters, seeded in proportion to it.</p>` : ''}
   <h2>About</h2><p>${C.rtpText || 'Theoretical payback is set inside 80–95%.'} Wins are capped at ${C.maxWinX.toLocaleString()}× the bet per round (jackpots excluded). Play money only: nothing to buy, nothing to win.</p>`;
 }
 
