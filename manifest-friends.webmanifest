@@ -1,0 +1,33 @@
+{
+ "name": "Four Realms Slots",
+ "short_name": "Four Realms",
+ "id": "./",
+ "description": "Four original slot games for fun, with play money. Nothing to buy, nothing to win.",
+ "start_url": "./friends/",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#0a0814",
+ "theme_color": "#0a0814",
+ "categories": [
+  "games",
+  "entertainment"
+ ],
+ "icons": [
+  {
+   "src": "pwa/icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "pwa/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "pwa/icon-maskable-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}
