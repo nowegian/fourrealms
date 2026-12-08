@@ -18,8 +18,8 @@ window.GAMES = [
  {
   "slug": "faefortune",
   "dir": "FaeFortune",
-  "title": "Fae & Fortune",
-  "tag": "Giant symbols · Fairy Ring trail · Canopy Climb",
+  "title": "Firefly Glen",
+  "tag": "Giant symbols · Toadstool Trail · Canopy Climb",
   "bg": "img/bg_tall.webp",
   "accent": "#b4f08a"
  },
